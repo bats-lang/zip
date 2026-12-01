@@ -11,7 +11,8 @@
 #use array as A
 #use result as R
 
-#target native
+(* Test code only: in the $UNITTEST block, so a dependent's build emits none of it and does not reach file (keyword: plain-case) *)
+$UNITTEST.run(native) begin
 
 #use file as F
 
@@ -355,8 +356,6 @@ in hits end
 (* ============================================================
    The tests
    ============================================================ *)
-
-$UNITTEST.run(native) begin
 
 (* The planted file has a plain case in code, in a comment, in a string, in an inline C
    block and in a line comment, and words that only look like one (case+, cases, showcase,

@@ -238,6 +238,6 @@ left with a plain `case` as `path:line: text`; any such line fails the test. It 
 `tests/static/run.sh` and reports the same lines (compared on a tree with a plain `case` in code, `case-`, and the same words
 in a comment, a string, an inline C block and a `//` comment). `test_planted_plain_case_is_the_one_reported` runs it on
 `tests/static/plain-case-planted.txt` (not a `.bats` file, so the tree scan skips it): of five plantings only the one in code
-is reported. The module is native only (`#target native`: it names file). A directory is told from a file by `dir_read`
+is reported. The whole scan, `#use file` included, is inside the `$UNITTEST.run(native)` block, which only `bats check` and `bats test` emit, so a dependent's wasm build neither compiles the module nor reaches file (a `#target native` line keeps nothing out of a wasm build: file's `fcntl.h` is not found; bats-lang/bridge#300). A directory is told from a file by `dir_read`
 (the locked file has no `file_info`), so a symbolic link to a directory is followed; a path longer than the 64 levels of the
 walk is reported, not entered.
