@@ -1,0 +1,9 @@
+[package]
+name = "inflate_step_state_used_after_free"
+kind = "bin"
+
+[dependencies]
+"arith" = ""
+"array" = ""
+"result" = ""
+"zip" = ""
