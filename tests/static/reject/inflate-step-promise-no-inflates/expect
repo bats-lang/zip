@@ -1,0 +1,6 @@
+function _end
+line 20
+the dynamic expression cannot be assigned the type [S2Eapp(S2Ecst(INFLATES); S2Eapp(S2Ecst(inflate_deflated); ), S2EVar(7026), S2EVar(7027))].
+mismatch of static terms (tyleq):
+The actual term is: S2Eapp(S2Ecst(CLEN); S2Evar(output$4879(12633)), S2Evar(size$4881(12635)))
+The needed term is: S2Eapp(S2Ecst(INFLATES); S2Eapp(S2Ecst(inflate_deflated); ), S2EVar(7026), S2EVar(7027))

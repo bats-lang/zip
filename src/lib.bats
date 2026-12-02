@@ -2157,7 +2157,7 @@ prfun append_nil_right {first,both:$A.cells}{n:nat} .<n>.
     (case+ append_nil_right(appended_rest) of $A.CELLS_EQ_refl() => $A.CELLS_EQ_refl())
 
 (* EXT(first, whole): whole is first and then more cells, how a source grows when the reader gives more *)
-dataprop EXT($A.cells, $A.cells) =
+#pub dataprop EXT($A.cells, $A.cells) =
   | {first,rest,whole:$A.cells} EXT_mk(first, whole) of $A.APPEND(first, rest, whole)
 
 prfun append_nil_refl {cells:$A.cells}{n:nat} .<>. (cells_len: $A.CLEN(cells, n)): $A.APPEND(cells, $A.cnil(), cells) =
@@ -4353,13 +4353,13 @@ fn decode_block {in_memory:bool}{owner:addr}{source:$A.cells}{out:$A.cells}{writ
   else (None_v() | false, inp, snk, 0, 0)
 
 (* BLOCK_STEP(source, p, out, end_bit, out2): a block that is not the last, from bit p, takes the output out to out2 and ends at end_bit *)
-dataprop BLOCK_STEP($A.cells, int, $A.cells, int, $A.cells) =
+#pub dataprop BLOCK_STEP($A.cells, int, $A.cells, int, $A.cells) =
   | {source:$A.cells}{kind:block_kind}{p,btype,end_bit:nat}{out,out2:$A.cells}
     BLOCK_STEP_mk(source, p, out, end_bit, out2)
     of (BITS(source, p, 1, 0), BITS(source, p + 1, 2, btype), BTYPE(kind, btype), BLOCK(kind, source, p + 3, out, out2, end_bit))
 
 (* BLOCKS_PREFIX(source, p0, out0, p, out, count): count blocks from bit p0, none the last, take the output out0 to out and end at bit p *)
-dataprop BLOCKS_PREFIX($A.cells, int, $A.cells, int, $A.cells, int) =
+#pub dataprop BLOCKS_PREFIX($A.cells, int, $A.cells, int, $A.cells, int) =
   | {source:$A.cells}{p:nat}{out:$A.cells} BLOCKS_PREFIX_empty(source, p, out, p, out, 0)
   | {source_before,source:$A.cells}{p0,p,end_bit,count:nat}{out0,out,out2:$A.cells}
     BLOCKS_PREFIX_step(source, p0, out0, end_bit, out2, count + 1)
@@ -4380,14 +4380,25 @@ dataprop BLOCKS_DONE($A.cells, $A.cells, $A.cells, int, int, int, int) =
   | {entry,source2:$A.cells}{end_bit,front2,have2,size_in:nat | 8 * front2 <= end_bit; end_bit <= 8 * have2; have2 <= size_in}{out2:$A.cells}
     BLOCKS_DONE_mk(entry, source2, out2, end_bit, front2, have2, size_in) of (EXT(entry, source2), BLOCKS(source2, 0, $A.cnil(), out2), $A.CLEN(source2, have2))
 
-(* every block of the stream, to the last one *)
-fun blocks_loop {in_memory:bool}{owner:addr}{entry,source:$A.cells}{count:nat}{out:$A.cells}{written:nat}
-  {front,have,first_byte,size_in,byte_pos,bit_pos:nat | front <= byte_pos; front <= have; have <= size_in; 8 * byte_pos + bit_pos <= 8 * have; bit_pos < 8} .<8 * size_in - (8 * byte_pos + bit_pos)>.
+(* BLOCK_NEXT(entry, source2, out2, end_bit, front2, have2, size_in, p, status): what came of the blocks read from bit p
+   (keyword: inflate-step): status 0, the last block was read and the stream is whole; 1, blocks that are not the last were
+   read up to end_bit, after p, and the stream goes on; 2, a block was refused *)
+dataprop BLOCK_NEXT($A.cells, $A.cells, $A.cells, int, int, int, int, int, int) =
+  | {entry,source2,out2:$A.cells}{end_bit,front2,have2,size_in,p:nat}
+    BLOCK_NEXT_last(entry, source2, out2, end_bit, front2, have2, size_in, p, 0) of BLOCKS_DONE(entry, source2, out2, end_bit, front2, have2, size_in)
+  | {entry,source2,out2:$A.cells}{end_bit,front2,have2,size_in,p,count:nat | p < end_bit; 8 * front2 <= end_bit; end_bit <= 8 * have2}
+    BLOCK_NEXT_more(entry, source2, out2, end_bit, front2, have2, size_in, p, 1) of (BLOCKS_PREFIX(source2, 0, $A.cnil(), end_bit, out2, count), EXT(entry, source2))
+  | {entry,source2,out2:$A.cells}{end_bit,front2,have2,size_in,p:nat}
+    BLOCK_NEXT_failed(entry, source2, out2, end_bit, front2, have2, size_in, p, 2) of ()
+
+(* one block of the stream, from its header *)
+fn block_next {in_memory:bool}{owner:addr}{entry,source:$A.cells}{count:nat}{out:$A.cells}{written:nat}
+  {front,have,first_byte,size_in,byte_pos,bit_pos:nat | front <= byte_pos; front <= have; have <= size_in; 8 * byte_pos + bit_pos <= 8 * have; bit_pos < 8}
   (leading: BLOCKS_PREFIX(source, 0, $A.cnil(), 8 * byte_pos + bit_pos, out, count), entry_ext: EXT(entry, source) |
    inp: input(owner, source, front, have, first_byte, size_in), snk: sink(in_memory, out, written), byte_pos: int byte_pos, bit_pos: int bit_pos, stored_only: bool)
-  : [source2:$A.cells][front2,have2:nat | front2 <= have2; have2 <= size_in][out2:$A.cells][written2:nat][byte2,bit2:nat | bit2 < 8][ok:bool]
-    (option_v(BLOCKS_DONE(entry, source2, out2, 8 * byte2 + bit2, front2, have2, size_in), ok) |
-     bool ok, input(owner, source2, front2, have2, first_byte, size_in), sink(in_memory, out2, written2), int byte2, int bit2) = let
+  : [source2:$A.cells][front2,have2:nat | front2 <= have2; have2 <= size_in][out2:$A.cells][written2:nat][byte2,bit2:nat | bit2 < 8][status:int]
+    (BLOCK_NEXT(entry, source2, out2, 8 * byte2 + bit2, front2, have2, size_in, 8 * byte_pos + bit_pos, status) |
+     int status, input(owner, source2, front2, have2, first_byte, size_in), sink(in_memory, out2, written2), int byte2, int bit2) = let
   val (final_opt | final_ok, inp2, final_bit) = read_bit(inp, byte_pos, bit_pos)
   val @(byte2, bit2) = next_position(byte_pos, bit_pos)
 in
@@ -4409,17 +4420,68 @@ in
         prval type_bits2 = bits_in_ext(block_ext, type_bits)
       in
         if final_bit = 1 then
-          (Some_v(BLOCKS_DONE_mk(ext_trans(entry_ext, source_ext),
-                                 blocks_close(leading, source_ext, BLOCKS_last(final_bits2, type_bits2, btype_pf, block)), block_len)) | true, inp4, snk2, byte4, bit4)
+          (BLOCK_NEXT_last(BLOCKS_DONE_mk(ext_trans(entry_ext, source_ext),
+                                          blocks_close(leading, source_ext, BLOCKS_last(final_bits2, type_bits2, btype_pf, block)), block_len)) | 0, inp4, snk2, byte4, bit4)
         else
-          blocks_loop(BLOCKS_PREFIX_step(leading, source_ext, BLOCK_STEP_mk(bits_in_ext(header_ext, final_bits), type_bits2, btype_pf, block)),
-                      ext_trans(entry_ext, source_ext) | inp4, snk2, byte4, bit4, stored_only)
+          (BLOCK_NEXT_more(BLOCKS_PREFIX_step(leading, source_ext, BLOCK_STEP_mk(bits_in_ext(header_ext, final_bits), type_bits2, btype_pf, block)),
+                           ext_trans(entry_ext, source_ext)) | 1, inp4, snk2, byte4, bit4)
       end
-      else let prval None_v() = block_opt in (None_v() | false, inp4, snk2, byte4, bit4) end
+      else let prval None_v() = block_opt in (BLOCK_NEXT_failed() | 2, inp4, snk2, byte4, bit4) end
     end
-    else let prval None_v() = type_opt in (None_v() | false, inp3, snk, byte3, bit3) end
+    else let prval None_v() = type_opt in (BLOCK_NEXT_failed() | 2, inp3, snk, byte3, bit3) end
   end
-  else let prval None_v() = final_opt in (None_v() | false, inp2, snk, byte2, bit2) end
+  else let prval None_v() = final_opt in (BLOCK_NEXT_failed() | 2, inp2, snk, byte2, bit2) end
+end
+
+(* every block of the stream, to the last one *)
+fun blocks_loop {in_memory:bool}{owner:addr}{entry,source:$A.cells}{count:nat}{out:$A.cells}{written:nat}
+  {front,have,first_byte,size_in,byte_pos,bit_pos:nat | front <= byte_pos; front <= have; have <= size_in; 8 * byte_pos + bit_pos <= 8 * have; bit_pos < 8} .<8 * size_in - (8 * byte_pos + bit_pos)>.
+  (leading: BLOCKS_PREFIX(source, 0, $A.cnil(), 8 * byte_pos + bit_pos, out, count), entry_ext: EXT(entry, source) |
+   inp: input(owner, source, front, have, first_byte, size_in), snk: sink(in_memory, out, written), byte_pos: int byte_pos, bit_pos: int bit_pos, stored_only: bool)
+  : [source2:$A.cells][front2,have2:nat | front2 <= have2; have2 <= size_in][out2:$A.cells][written2:nat][byte2,bit2:nat | bit2 < 8][ok:bool]
+    (option_v(BLOCKS_DONE(entry, source2, out2, 8 * byte2 + bit2, front2, have2, size_in), ok) |
+     bool ok, input(owner, source2, front2, have2, first_byte, size_in), sink(in_memory, out2, written2), int byte2, int bit2) = let
+  val (next | status, inp2, snk2, byte2, bit2) = block_next(leading, entry_ext | inp, snk, byte_pos, bit_pos, stored_only)
+in
+  if status = 1 then let
+    prval BLOCK_NEXT_more(leading2, ext2) = next
+  in blocks_loop(leading2, ext2 | inp2, snk2, byte2, bit2, stored_only) end
+  else if status = 0 then let
+    prval BLOCK_NEXT_last(done) = next
+  in (Some_v(done) | true, inp2, snk2, byte2, bit2) end
+  else let
+    prval BLOCK_NEXT_failed() = next
+  in (None_v() | false, inp2, snk2, byte2, bit2) end
+end
+
+(* what came of the blocks read from bit p came of them from an earlier bit p0 too *)
+prfn block_next_from {entry,source2,out2:$A.cells}{end_bit,front2,have2,size_in,p0,p:nat | p0 <= p}{status:int}
+  (later: BLOCK_NEXT(entry, source2, out2, end_bit, front2, have2, size_in, p, status))
+  : BLOCK_NEXT(entry, source2, out2, end_bit, front2, have2, size_in, p0, status) =
+  case+ later of
+  | BLOCK_NEXT_last(done) => BLOCK_NEXT_last(done)
+  | BLOCK_NEXT_more(leading, ext) => BLOCK_NEXT_more(leading, ext)
+  | BLOCK_NEXT_failed() => BLOCK_NEXT_failed()
+
+(* at most `blocks` blocks of the stream (keyword: inflate-step): the last one, or blocks that are not the last, after which
+   the stream goes on from where they end *)
+fun blocks_some {in_memory:bool}{owner:addr}{entry,source:$A.cells}{count:nat}{out:$A.cells}{written:nat}
+  {front,have,first_byte,size_in,byte_pos,bit_pos:nat | front <= byte_pos; front <= have; have <= size_in; 8 * byte_pos + bit_pos <= 8 * have; bit_pos < 8}{blocks:pos} .<blocks>.
+  (leading: BLOCKS_PREFIX(source, 0, $A.cnil(), 8 * byte_pos + bit_pos, out, count), entry_ext: EXT(entry, source) |
+   inp: input(owner, source, front, have, first_byte, size_in), snk: sink(in_memory, out, written), byte_pos: int byte_pos, bit_pos: int bit_pos, stored_only: bool,
+   blocks: int blocks)
+  : [source2:$A.cells][front2,have2:nat | front2 <= have2; have2 <= size_in][out2:$A.cells][written2:nat][byte2,bit2:nat | bit2 < 8][status:int]
+    (BLOCK_NEXT(entry, source2, out2, 8 * byte2 + bit2, front2, have2, size_in, 8 * byte_pos + bit_pos, status) |
+     int status, input(owner, source2, front2, have2, first_byte, size_in), sink(in_memory, out2, written2), int byte2, int bit2) = let
+  val (next | status, inp2, snk2, byte2, bit2) = block_next(leading, entry_ext | inp, snk, byte_pos, bit_pos, stored_only)
+in
+  if status = 1 then
+    if blocks > 1 then let
+      prval BLOCK_NEXT_more(leading2, ext2) = next
+      val (rest | status3, inp3, snk3, byte3, bit3) = blocks_some(leading2, ext2 | inp2, snk2, byte2, bit2, stored_only, blocks - 1)
+    in (block_next_from(rest) | status3, inp3, snk3, byte3, bit3) end
+    else (next | status, inp2, snk2, byte2, bit2)
+  else (next | status, inp2, snk2, byte2, bit2)
 end
 
 prfun blocks_sized_in_ext {source,source2:$A.cells}{p,blocks:nat}{before,after:$A.cells} .<blocks>.
@@ -4520,58 +4582,98 @@ implement inflated_arena_get {output,junk,buffer}{l}{max,size,i} (output_len, ap
   prval () = _clen_functional(output_len, _append_sized_len(sized))
 in (nth_of_append_left(sized, found) | v) end
 
+(* the 1 MiB form's answer once its blocks are read or one is refused: the output in an array of its size, or why there is none *)
+fn memory_answer {cs,source2,out2:$A.cells}{n,written2:nat}{end_bit,front2,have2:int}{ok:bool}
+  (size: $A.CLEN(cs, n), done_opt: option_v(BLOCKS_DONE(cs, source2, out2, end_bit, front2, have2, n), ok) | ok: bool ok, snk2: sink(true, out2, written2))
+  : inflated_cells(cs) =
+  if ok then let
+    prval Some_v(BLOCKS_DONE_mk(done_ext, blocks, done_len)) = done_opt
+    prval $A.CELLS_EQ_refl() = ext_same(done_ext, size, done_len)
+  in
+    case+ snk2 of
+    | ~sink_memory(output_len, output_app | output_barr, written) =>
+      if written = 0 then let
+        prval $A.CELLS_EQ_refl() = clen_zero(output_len)
+        val () = $A.barr_free(output_barr)
+      in inflated_cells_empty(INFLATES_deflated(blocks) | ) end
+      else let
+        val (exact_len | exact) = $A.barr_alloc(written)
+        val (copied2, exact_len2 | exact2) =
+          copy_range($A.CLEN_nil(), output_len, $A.APPEND_nil(), output_app, $A.CLEN_nil(), $A.APPEND_nil(), $A.APPEND_nil(), exact_len | output_barr, exact, 0, 0, written)
+        prval $A.APPEND_made(copied_sized) = copied2
+        prval () = _clen_functional(output_len, _append_sized_len(copied_sized))
+        prval junk_len = append_rest_len(copied_sized, exact_len2)
+        prval $A.CELLS_EQ_refl() = clen_zero(junk_len)
+        prval $A.CELLS_EQ_refl() = append_nil_right(copied_sized)
+        val () = $A.barr_free(output_barr)
+      in inflated_cells_done(INFLATES_deflated(blocks), output_len | exact2, written) end
+    | ~sink_memory_overflow(output_barr) => let
+        val () = $A.barr_free(output_barr)
+      in inflated_cells_empty(INFLATES_deflated(blocks) | ) end
+    (* the sink was made here, so the arena sinks are not reachable; they are given back all the same *)
+    | ~sink_arena(_, _, lent | ar, output_barr, _, _) => (inflated_arena_release(lent | ar, output_barr); inflated_cells_malformed())
+    | ~sink_arena_overflow(lent | ar, output_barr) => (inflated_arena_release(lent | ar, output_barr); inflated_cells_malformed())
+  end
+  else let
+    prval None_v() = done_opt
+  in
+    case+ snk2 of
+    | ~sink_memory(_, _ | output_barr, _) => ($A.barr_free(output_barr); inflated_cells_malformed())
+    | ~sink_memory_overflow(output_barr) => ($A.barr_free(output_barr); inflated_cells_too_large())
+    | ~sink_arena(_, _, lent | ar, output_barr, _, _) => (inflated_arena_release(lent | ar, output_barr); inflated_cells_malformed())
+    | ~sink_arena_overflow(lent | ar, output_barr) => (inflated_arena_release(lent | ar, output_barr); inflated_cells_malformed())
+  end
+
+(* ===== a resumable inflate (bats-lang/zip#101; keyword: inflate-step) =====
+   The in-memory forms cut at the boundaries of the blocks: the state holds the copy of the compressed data, the output so far
+   and BLOCKS_PREFIX of the blocks read, and inflate_step reads at most the given number of blocks more. Its answer is the state
+   again or the answer of the form it was started as, with the INFLATES the synchronous form gives (the same blocks_loop proof,
+   BLOCK_NEXT). arena is false for the 1 MiB form, true for the arena form. *)
+
+#pub datavtype inflating(compressed: $A.cells, arena: bool) =
+  | {n:pos | n <= 1048576}{l:agz}{count:nat}{out,junk,buffer:$A.cells}{written:nat | written <= 1048576}{lo:agz}
+    {byte_pos,bit_pos:nat | 8 * byte_pos + bit_pos <= 8 * n; bit_pos < 8}
+    inflating_memory(compressed, false)
+    of (BLOCKS_PREFIX(compressed, 0, $A.cnil(), 8 * byte_pos + bit_pos, out, count), $A.CLEN(compressed, n), $A.CLEN(out, written), $A.APPEND(out, junk, buffer) |
+        $A.barr(l, n, compressed), int n, $A.barr(lo, 1048576, buffer), int written, int byte_pos, int bit_pos, bool)
+  | {n:pos}{l,la_in:agz}{in_max,in_used:nat}{count:nat}{out,junk,buffer:$A.cells}{max:pos | max <= 16777216}{written:nat | written <= max}{lo,la:agz}
+    {byte_pos,bit_pos:nat | 8 * byte_pos + bit_pos <= 8 * n; bit_pos < 8}
+    inflating_arena(compressed, true)
+    of (BLOCKS_PREFIX(compressed, 0, $A.cnil(), 8 * byte_pos + bit_pos, out, count), $A.CLEN(compressed, n), $A.arrx_lent(l, n, la_in),
+        $A.CLEN(out, written), $A.APPEND(out, junk, buffer), $A.arrx_lent(lo, max, la) |
+        $A.barr(l, n, compressed), int n, $A.arena(byte, la_in, in_max, in_used, 1), $A.arena(byte, la, max, max, 1), $A.barr(lo, max, buffer),
+        int written, int max, int byte_pos, int bit_pos, bool)
+
+#pub datavtype inflate_stepped(compressed: $A.cells, arena: bool) =
+  | {arena:bool} inflate_more(compressed, arena) of (inflating(compressed, arena))
+  | inflate_cells_finished(compressed, false) of (inflated_cells(compressed))
+  | inflate_arena_finished(compressed, true) of (inflated_cells_arena(compressed))
+
+(* the state of the 1 MiB form before its first block: the compressed data copied, an empty output *)
+fn memory_state {l:agz}{n:pos | n <= 1048576}{cs:$A.cells}
+  (size: $A.CLEN(cs, n) | compressed: !$A.cborrow(l, n, cs), n: int n, stored_only: bool)
+  : inflating(cs, false) = let
+  val (new_len | new_barr) = $A.barr_alloc(n)
+  val (copied | input_barr) = copy_borrowed(size, $A.CLEN_nil(), $A.APPEND_nil(), $A.APPEND_nil(), new_len | compressed, new_barr, n, 0)
+  prval $A.CELLS_EQ_refl() = copied
+  val (out_len | out_barr) = $A.barr_alloc(1048576)
+in inflating_memory(BLOCKS_PREFIX_empty(), size, $A.CLEN_nil(), $A.APPEND_nil() | input_barr, n, out_barr, 0, 0, 0, stored_only) end
+
+(* the 1 MiB form's blocks, from where the state is to the last one *)
+fn memory_run {cs:$A.cells} (state: inflating(cs, false)): inflated_cells(cs) =
+  case+ state of
+  | ~inflating_memory(leading, size, out_len, out_app | input_barr, n, out_barr, written, byte_pos, bit_pos, stored_only) => let
+      val inp = input_memory(size | input_barr, n)
+      val snk = sink_memory(out_len, out_app | out_barr, written)
+      val (done_opt | ok, inp2, snk2, _, _) = blocks_loop(leading, ext_refl(size) | inp, snk, byte_pos, bit_pos, stored_only)
+      val () = (case+ inp2 of ~input_memory(_ | held, _) => $A.barr_free(held))
+    in memory_answer(size, done_opt | ok, snk2) end
+
 fn memory_inflate {l:agz}{n:nat | n <= 1048576}{cs:$A.cells}
   (size: $A.CLEN(cs, n) | compressed: !$A.cborrow(l, n, cs), n: int n, stored_only: bool)
   : inflated_cells(cs) =
   if n = 0 then inflated_cells_malformed()
-  else let
-    val (new_len | new_barr) = $A.barr_alloc(n)
-    val (copied | input_barr) = copy_borrowed(size, $A.CLEN_nil(), $A.APPEND_nil(), $A.APPEND_nil(), new_len | compressed, new_barr, n, 0)
-    prval $A.CELLS_EQ_refl() = copied
-    val inp = input_memory(size | input_barr, n)
-    val (out_len | out_barr) = $A.barr_alloc(1048576)
-    val snk = sink_memory($A.CLEN_nil(), $A.APPEND_nil() | out_barr, 0)
-    val (done_opt | ok, inp2, snk2, byte2, bit2) = blocks_loop(BLOCKS_PREFIX_empty(), ext_refl(size) | inp, snk, 0, 0, stored_only)
-    val () = (case+ inp2 of ~input_memory(_ | held, _) => $A.barr_free(held))
-  in
-    if ok then let
-      prval Some_v(BLOCKS_DONE_mk(done_ext, blocks, done_len)) = done_opt
-      prval $A.CELLS_EQ_refl() = ext_same(done_ext, size, done_len)
-    in
-      case+ snk2 of
-      | ~sink_memory(output_len, output_app | output_barr, written) =>
-        if written = 0 then let
-          prval $A.CELLS_EQ_refl() = clen_zero(output_len)
-          val () = $A.barr_free(output_barr)
-        in inflated_cells_empty(INFLATES_deflated(blocks) | ) end
-        else let
-          val (exact_len | exact) = $A.barr_alloc(written)
-          val (copied2, exact_len2 | exact2) =
-            copy_range($A.CLEN_nil(), output_len, $A.APPEND_nil(), output_app, $A.CLEN_nil(), $A.APPEND_nil(), $A.APPEND_nil(), exact_len | output_barr, exact, 0, 0, written)
-          prval $A.APPEND_made(copied_sized) = copied2
-          prval () = _clen_functional(output_len, _append_sized_len(copied_sized))
-          prval junk_len = append_rest_len(copied_sized, exact_len2)
-          prval $A.CELLS_EQ_refl() = clen_zero(junk_len)
-          prval $A.CELLS_EQ_refl() = append_nil_right(copied_sized)
-          val () = $A.barr_free(output_barr)
-        in inflated_cells_done(INFLATES_deflated(blocks), output_len | exact2, written) end
-      | ~sink_memory_overflow(output_barr) => let
-          val () = $A.barr_free(output_barr)
-        in inflated_cells_empty(INFLATES_deflated(blocks) | ) end
-      (* the sink was made here, so the arena sinks are not reachable; they are given back all the same *)
-      | ~sink_arena(_, _, lent | ar, output_barr, _, _) => (inflated_arena_release(lent | ar, output_barr); inflated_cells_malformed())
-      | ~sink_arena_overflow(lent | ar, output_barr) => (inflated_arena_release(lent | ar, output_barr); inflated_cells_malformed())
-    end
-    else let
-      prval None_v() = done_opt
-    in
-      case+ snk2 of
-      | ~sink_memory(_, _ | output_barr, _) => ($A.barr_free(output_barr); inflated_cells_malformed())
-      | ~sink_memory_overflow(output_barr) => ($A.barr_free(output_barr); inflated_cells_too_large())
-      | ~sink_arena(_, _, lent | ar, output_barr, _, _) => (inflated_arena_release(lent | ar, output_barr); inflated_cells_malformed())
-      | ~sink_arena_overflow(lent | ar, output_barr) => (inflated_arena_release(lent | ar, output_barr); inflated_cells_malformed())
-    end
-  end
+  else memory_run(memory_state(size | compressed, n, stored_only))
 
 #pub fun inflate_stored_cells_proved {l:agz}{n:nat | n <= 1048576}{cs:$A.cells}
   (size: $A.CLEN(cs, n) | compressed: !$A.cborrow(l, n, cs), n: int n): inflated_cells(cs)
@@ -4591,21 +4693,55 @@ prfn class_most {max:int} (class: $A.ARENA_CLASS(max)): [0 < max; max <= 1677721
   | $A.Arena4MiB() => ()
   | $A.Arena16MiB() => ()
 
-fn arena_inflate {l:agz}{n:nat}{cs:$A.cells}{max:int}
-  (size: $A.CLEN(cs, n), class: $A.ARENA_CLASS(max) | compressed: !$A.cborrow(l, n, cs), n: int n, max: int max, stored_only: bool)
+(* the arena form's answer once its blocks are read or one is refused: the output in the piece of the arena, or why there is none *)
+fn arena_answer {cs,source2,out2:$A.cells}{n,written2:nat}{end_bit,front2,have2:int}{ok:bool}
+  (size: $A.CLEN(cs, n), done_opt: option_v(BLOCKS_DONE(cs, source2, out2, end_bit, front2, have2, n), ok) | ok: bool ok, snk2: sink(true, out2, written2))
   : inflated_cells_arena(cs) =
-  if n = 0 then inflated_arena_malformed()
+  if ok then let
+    prval Some_v(BLOCKS_DONE_mk(done_ext, blocks, done_len)) = done_opt
+    prval $A.CELLS_EQ_refl() = ext_same(done_ext, size, done_len)
+  in
+    case+ snk2 of
+    | ~sink_arena(output_len, output_app, lent | ar, output_barr, written, _) =>
+      if written = 0 then let
+        prval $A.CELLS_EQ_refl() = clen_zero(output_len)
+        val () = inflated_arena_release(lent | ar, output_barr)
+      in inflated_arena_empty(INFLATES_deflated(blocks) | ) end
+      else inflated_arena_done(INFLATES_deflated(blocks), output_len, output_app, lent | ar, output_barr, written)
+    | ~sink_arena_overflow(lent | ar, output_barr) => let
+        val () = inflated_arena_release(lent | ar, output_barr)
+      in inflated_arena_empty(INFLATES_deflated(blocks) | ) end
+    (* the sink was made here, so the 1 MiB sinks are not reachable; they are freed all the same *)
+    | ~sink_memory(_, _ | output_barr, _) => ($A.barr_free(output_barr); inflated_arena_malformed())
+    | ~sink_memory_overflow(output_barr) => ($A.barr_free(output_barr); inflated_arena_malformed())
+  end
+  else let
+    prval None_v() = done_opt
+  in
+    case+ snk2 of
+    | ~sink_arena(_, _, lent | ar, output_barr, _, _) => (inflated_arena_release(lent | ar, output_barr); inflated_arena_malformed())
+    | ~sink_arena_overflow(lent | ar, output_barr) => (inflated_arena_release(lent | ar, output_barr); inflated_arena_too_large())
+    | ~sink_memory(_, _ | output_barr, _) => ($A.barr_free(output_barr); inflated_arena_malformed())
+    | ~sink_memory_overflow(output_barr) => ($A.barr_free(output_barr); inflated_arena_malformed())
+  end
+
+(* the state of the arena form before its first block (keyword: inflate-step): the compressed data copied into a piece of an
+   arena of its class, the output a piece of an arena of the class named; or the answer when an arena cannot be had *)
+fn arena_state {l:agz}{n:nat}{cs:$A.cells}{max:int}
+  (size: $A.CLEN(cs, n), class: $A.ARENA_CLASS(max) | compressed: !$A.cborrow(l, n, cs), n: int n, max: int max, stored_only: bool)
+  : inflate_stepped(cs, true) =
+  if n = 0 then inflate_arena_finished(inflated_arena_malformed())
   else begin
     case+ $A.arena_class_of(n) of
-    | ~$A.arena_too_large() => inflated_arena_too_large()
+    | ~$A.arena_too_large() => inflate_arena_finished(inflated_arena_too_large())
     | ~$A.arena_fits(in_class | in_max) => begin
         case+ $A.arena_create_class<byte>(in_class | in_max) of
-        | ~$A.arena_none() => inflated_arena_no_memory()
+        | ~$A.arena_none() => inflate_arena_finished(inflated_arena_no_memory())
         | ~$A.arena_some(in_arena) => begin
             case+ $A.arena_create_class<byte>(class | max) of
             | ~$A.arena_none() => let
                 val () = $A.arena_destroy<byte>(in_arena)
-              in inflated_arena_no_memory() end
+              in inflate_arena_finished(inflated_arena_no_memory()) end
             | ~$A.arena_some(out_arena) => let
                 prval () = class_most(class)
                 val in_piece = $A.arena_alloc<byte>(in_arena, n)
@@ -4613,44 +4749,32 @@ fn arena_inflate {l:agz}{n:nat}{cs:$A.cells}{max:int}
                 val (in_len, in_lent | in_barr) = $A.barr_of_arrx(in_piece)
                 val (copied | input_barr) = copy_borrowed(size, $A.CLEN_nil(), $A.APPEND_nil(), $A.APPEND_nil(), in_len | compressed, in_barr, n, 0)
                 prval $A.CELLS_EQ_refl() = copied
-                val inp = input_memory(size | input_barr, n)
                 val (out_len, out_lent | out_barr) = $A.barr_of_arrx(out_piece)
-                val snk = sink_arena($A.CLEN_nil(), $A.APPEND_nil(), out_lent | out_arena, out_barr, 0, max)
-                val (done_opt | ok, inp2, snk2, byte2, bit2) = blocks_loop(BLOCKS_PREFIX_empty(), ext_refl(size) | inp, snk, 0, 0, stored_only)
-                val () = (case+ inp2 of ~input_memory(_ | held, _) => piece_return(in_lent | in_arena, held))
-                val () = $A.arena_destroy<byte>(in_arena)
               in
-                if ok then let
-                  prval Some_v(BLOCKS_DONE_mk(done_ext, blocks, done_len)) = done_opt
-                  prval $A.CELLS_EQ_refl() = ext_same(done_ext, size, done_len)
-                in
-                  case+ snk2 of
-                  | ~sink_arena(output_len, output_app, lent | ar, output_barr, written, _) =>
-                    if written = 0 then let
-                      prval $A.CELLS_EQ_refl() = clen_zero(output_len)
-                      val () = inflated_arena_release(lent | ar, output_barr)
-                    in inflated_arena_empty(INFLATES_deflated(blocks) | ) end
-                    else inflated_arena_done(INFLATES_deflated(blocks), output_len, output_app, lent | ar, output_barr, written)
-                  | ~sink_arena_overflow(lent | ar, output_barr) => let
-                      val () = inflated_arena_release(lent | ar, output_barr)
-                    in inflated_arena_empty(INFLATES_deflated(blocks) | ) end
-                  (* the sink was made here, so the 1 MiB sinks are not reachable; they are freed all the same *)
-                  | ~sink_memory(_, _ | output_barr, _) => ($A.barr_free(output_barr); inflated_arena_malformed())
-                  | ~sink_memory_overflow(output_barr) => ($A.barr_free(output_barr); inflated_arena_malformed())
-                end
-                else let
-                  prval None_v() = done_opt
-                in
-                  case+ snk2 of
-                  | ~sink_arena(_, _, lent | ar, output_barr, _, _) => (inflated_arena_release(lent | ar, output_barr); inflated_arena_malformed())
-                  | ~sink_arena_overflow(lent | ar, output_barr) => (inflated_arena_release(lent | ar, output_barr); inflated_arena_too_large())
-                  | ~sink_memory(_, _ | output_barr, _) => ($A.barr_free(output_barr); inflated_arena_malformed())
-                  | ~sink_memory_overflow(output_barr) => ($A.barr_free(output_barr); inflated_arena_malformed())
-                end
+                inflate_more(inflating_arena(BLOCKS_PREFIX_empty(), size, in_lent, $A.CLEN_nil(), $A.APPEND_nil(), out_lent |
+                                             input_barr, n, in_arena, out_arena, out_barr, 0, max, 0, 0, stored_only))
               end
           end
       end
   end
+
+(* the arena form's blocks, from where the state is to the last one *)
+fn arena_run {cs:$A.cells} (state: inflating(cs, true)): inflated_cells_arena(cs) =
+  case+ state of
+  | ~inflating_arena(leading, size, in_lent, out_len, out_app, out_lent | input_barr, n, in_arena, out_arena, out_barr, written, max, byte_pos, bit_pos, stored_only) => let
+      val inp = input_memory(size | input_barr, n)
+      val snk = sink_arena(out_len, out_app, out_lent | out_arena, out_barr, written, max)
+      val (done_opt | ok, inp2, snk2, _, _) = blocks_loop(leading, ext_refl(size) | inp, snk, byte_pos, bit_pos, stored_only)
+      val () = (case+ inp2 of ~input_memory(_ | held, _) => piece_return(in_lent | in_arena, held))
+      val () = $A.arena_destroy<byte>(in_arena)
+    in arena_answer(size, done_opt | ok, snk2) end
+
+fn arena_inflate {l:agz}{n:nat}{cs:$A.cells}{max:int}
+  (size: $A.CLEN(cs, n), class: $A.ARENA_CLASS(max) | compressed: !$A.cborrow(l, n, cs), n: int n, max: int max, stored_only: bool)
+  : inflated_cells_arena(cs) =
+  case+ arena_state(size, class | compressed, n, max, stored_only) of
+  | ~inflate_more(state) => arena_run(state)
+  | ~inflate_arena_finished(answer) => answer
 
 #pub fun inflate_stored_cells_arena_proved {l:agz}{n:nat}{cs:$A.cells}{max:int}
   (size: $A.CLEN(cs, n), class: $A.ARENA_CLASS(max) | compressed: !$A.cborrow(l, n, cs), n: int n, max: int max): inflated_cells_arena(cs)
@@ -4661,6 +4785,114 @@ fn arena_inflate {l:agz}{n:nat}{cs:$A.cells}{max:int}
 implement inflate_stored_cells_arena_proved {l}{n}{cs}{max} (size, class | compressed, n, max) = arena_inflate(size, class | compressed, n, max, true)
 
 implement inflate_cells_arena_proved {l}{n}{cs}{max} (size, class | compressed, n, max) = arena_inflate(size, class | compressed, n, max, false)
+
+(* The resumable forms (keyword: inflate-step): the state of inflate_cells_proved and of inflate_cells_arena_proved before their
+   first block, or their answer when there is no state (no data, no arena) *)
+#pub fun inflate_cells_start {l:agz}{n:nat | n <= 1048576}{cs:$A.cells}
+  (size: $A.CLEN(cs, n) | compressed: !$A.cborrow(l, n, cs), n: int n): inflate_stepped(cs, false)
+
+#pub fun inflate_cells_arena_start {l:agz}{n:nat}{cs:$A.cells}{max:int}
+  (size: $A.CLEN(cs, n), class: $A.ARENA_CLASS(max) | compressed: !$A.cborrow(l, n, cs), n: int n, max: int max): inflate_stepped(cs, true)
+
+(* At most `blocks` blocks more: the state after them, or the answer of the form the state was started as once the last block
+   is read or a block is refused *)
+#pub fun inflate_step {cs:$A.cells}{arena:bool}{blocks:pos} (state: inflating(cs, arena), blocks: int blocks): inflate_stepped(cs, arena)
+
+(* A state given up before its end: what it holds is freed *)
+#pub fun inflating_free {cs:$A.cells}{arena:bool} (state: inflating(cs, arena)): void
+
+implement inflate_cells_start {l}{n}{cs} (size | compressed, n) =
+  if n = 0 then inflate_cells_finished(inflated_cells_malformed())
+  else inflate_more(memory_state(size | compressed, n, false))
+
+implement inflate_cells_arena_start {l}{n}{cs}{max} (size, class | compressed, n, max) = arena_state(size, class | compressed, n, max, false)
+
+implement inflate_step {cs}{arena}{blocks} (state, blocks) =
+  case+ state of
+  | ~inflating_memory(leading, size, out_len, out_app | input_barr, n, out_barr, written, byte_pos, bit_pos, stored_only) => let
+      val inp = input_memory(size | input_barr, n)
+      val snk = sink_memory(out_len, out_app | out_barr, written)
+      val (next | status, inp2, snk2, byte2, bit2) = blocks_some(leading, ext_refl(size) | inp, snk, byte_pos, bit_pos, stored_only, blocks)
+    in
+      case+ inp2 of
+      | ~input_memory(held_len | held, _) =>
+        if status = 1 then let
+          prval BLOCK_NEXT_more(leading2, ext2) = next
+          prval $A.CELLS_EQ_refl() = ext_same(ext2, size, held_len)
+        in
+          case+ snk2 of
+          | ~sink_memory(out_len2, out_app2 | out_barr2, written2) =>
+            inflate_more(inflating_memory(leading2, size, out_len2, out_app2 | held, n, out_barr2, written2, byte2, bit2, stored_only))
+          (* a block that was read leaves the sink as it was made, a 1 MiB one that has not overflowed; the others are given back all the same *)
+          | ~sink_memory_overflow(output_barr) => ($A.barr_free(held); $A.barr_free(output_barr); inflate_cells_finished(inflated_cells_too_large()))
+          | ~sink_arena(_, _, lent | ar, output_barr, _, _) => ($A.barr_free(held); inflated_arena_release(lent | ar, output_barr); inflate_cells_finished(inflated_cells_malformed()))
+          | ~sink_arena_overflow(lent | ar, output_barr) => ($A.barr_free(held); inflated_arena_release(lent | ar, output_barr); inflate_cells_finished(inflated_cells_malformed()))
+        end
+        else let
+          val () = $A.barr_free(held)
+        in
+          if status = 0 then let
+            prval BLOCK_NEXT_last(done) = next
+          in inflate_cells_finished(memory_answer(size, Some_v(done) | true, snk2)) end
+          else let
+            prval BLOCK_NEXT_failed() = next
+          in inflate_cells_finished(memory_answer(size, None_v() | false, snk2)) end
+        end
+    end
+  | ~inflating_arena(leading, size, in_lent, out_len, out_app, out_lent | input_barr, n, in_arena, out_arena, out_barr, written, max, byte_pos, bit_pos, stored_only) => let
+      val inp = input_memory(size | input_barr, n)
+      val snk = sink_arena(out_len, out_app, out_lent | out_arena, out_barr, written, max)
+      val (next | status, inp2, snk2, byte2, bit2) = blocks_some(leading, ext_refl(size) | inp, snk, byte_pos, bit_pos, stored_only, blocks)
+    in
+      case+ inp2 of
+      | ~input_memory(held_len | held, _) =>
+        if status = 1 then let
+          prval BLOCK_NEXT_more(leading2, ext2) = next
+          prval $A.CELLS_EQ_refl() = ext_same(ext2, size, held_len)
+        in
+          case+ snk2 of
+          | ~sink_arena(out_len2, out_app2, out_lent2 | out_arena2, out_barr2, written2, max2) =>
+            inflate_more(inflating_arena(leading2, size, in_lent, out_len2, out_app2, out_lent2 |
+                                         held, n, in_arena, out_arena2, out_barr2, written2, max2, byte2, bit2, stored_only))
+          (* a block that was read leaves the sink as it was made, an arena one that has not overflowed; the others are given back all the same *)
+          | ~sink_arena_overflow(lent | ar, output_barr) => let
+              val () = piece_return(in_lent | in_arena, held)
+              val () = $A.arena_destroy<byte>(in_arena)
+              val () = inflated_arena_release(lent | ar, output_barr)
+            in inflate_arena_finished(inflated_arena_too_large()) end
+          | ~sink_memory(_, _ | output_barr, _) => let
+              val () = piece_return(in_lent | in_arena, held)
+              val () = $A.arena_destroy<byte>(in_arena)
+              val () = $A.barr_free(output_barr)
+            in inflate_arena_finished(inflated_arena_malformed()) end
+          | ~sink_memory_overflow(output_barr) => let
+              val () = piece_return(in_lent | in_arena, held)
+              val () = $A.arena_destroy<byte>(in_arena)
+              val () = $A.barr_free(output_barr)
+            in inflate_arena_finished(inflated_arena_malformed()) end
+        end
+        else let
+          val () = piece_return(in_lent | in_arena, held)
+          val () = $A.arena_destroy<byte>(in_arena)
+        in
+          if status = 0 then let
+            prval BLOCK_NEXT_last(done) = next
+          in inflate_arena_finished(arena_answer(size, Some_v(done) | true, snk2)) end
+          else let
+            prval BLOCK_NEXT_failed() = next
+          in inflate_arena_finished(arena_answer(size, None_v() | false, snk2)) end
+        end
+    end
+
+implement inflating_free {cs}{arena} (state) =
+  case+ state of
+  | ~inflating_memory(_, _, _, _ | input_barr, _, out_barr, _, _, _, _) => let
+      val () = $A.barr_free(input_barr)
+    in $A.barr_free(out_barr) end
+  | ~inflating_arena(_, _, in_lent, _, _, out_lent | input_barr, _, in_arena, out_arena, out_barr, _, _, _, _, _) => let
+      val () = piece_return(in_lent | in_arena, input_barr)
+      val () = $A.arena_destroy<byte>(in_arena)
+    in inflated_arena_release(out_lent | out_arena, out_barr) end
 
 #target native begin
 

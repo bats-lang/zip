@@ -1,0 +1,10 @@
+[package]
+name = "inflate-step-promise"
+kind = "lib"
+
+[dependencies]
+"arith" = ""
+"array" = ""
+"promise" = ""
+"result" = ""
+"zip" = ""
