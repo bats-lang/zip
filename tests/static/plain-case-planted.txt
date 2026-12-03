@@ -1,0 +1,9 @@
+(* a comment with case x of, and (* a nested one with case y of *) still a comment case z of *)
+val in_string = "case x of \" case y of"
+%{
+switch (n) { case 1: break; }
+%}
+// a line comment with case x of
+val fine = case+ y of
+val also_fine = cases + showcase + case_of + $case
+fun f () = case x of
