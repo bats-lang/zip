@@ -1,0 +1,3 @@
+function _leak
+line 7
+the linear dynamic variable [state$5461(-1)] needs to be consumed but it is preserved with the type [S2Eapp(S2Ecst(inflating); S2Evar(cs(12539)), S2Ecst(false_bool))] instead.

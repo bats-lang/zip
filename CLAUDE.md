@@ -2,32 +2,7 @@
 
 ## CI is pinned
 
-Every input to CI is pinned in the source (bats-lang/repository-prototype#269),
-so a commit that passes keeps passing:
-
-* `bats.lock` is committed: CI never runs `bats lock` for the package, so
-  `bats check` and `bats build` fetch exactly the locked versions, and fail
-  when the lock is missing or does not match `bats.toml`. A library's lock
-  pins only its own CI and tests; its dependents still resolve their own.
-* The compiler is the commit in `.github/bats-version`, read by every
-  workflow that builds bats (and by the publish workflow).
-* The package repository is fetched at the commit in
-  `.github/repository-version`, so what the test packages under `tests/`
-  lock (`bats lock --dev`) is pinned too.
-* `publish.yml` and `relock-pins.yml` in bats-lang/repository-prototype are
-  called by commit, never `@main`.
-
-Pins move only through a reviewed pull request that runs the same CI. The
-daily `relock.yml` (the shared `relock-pins.yml`) relocks against the
-newest, moves the compiler and repository pins, pushes `relock/<date>`,
-opens a pull request listing the old and new versions and dispatches
-`check.yml` on it, so a breaking publish shows as a red relock pull
-request and main stays green. GITHUB_TOKEN cannot change workflow files,
-so without a `RELOCK_TOKEN` secret that pull request lists a workflow pin
-that would move instead of moving it: move it in a pull request of its
-own. A pull request that needs newer packages runs `bats lock
---repository <dir>` and commits `bats.lock` (and
-`.github/repository-version`) with the change.
+See bats-lang/repository-prototype's CLAUDE.md, "CI Pattern: every input is pinned (#269)" and "A library's check.yml is a caller of package-check.yml".
 
 ## INFLATES: what inflating an entry's data gives, as a relation (bats-lang/quire#608)
 
@@ -181,6 +156,36 @@ length 258 at distance 320, 51135 bytes in, 5 MiB out; `generate.py` makes it an
 built in an arena of the test), through the stored decoder, every cell compared (the test runs under
 `tests/dynamic/run.sh`'s `timeout 300` and valgrind, so the passes over 5 MiB are kept to one). `tests/static/accept/inflate-arena-use` matches every answer.
 The 1 MiB forms are removed by bats-lang/zip#96 (p2) once every dependent has moved to these.
+
+## A resumable inflate (bats-lang/zip#101; keyword: inflate-step)
+
+The in-memory forms decode a whole stream in one call, so an app that inflates a large chapter blocks its thread for the
+call. The resumable forms cut the same decode at the boundaries of the blocks, the cut `blocks_loop` already has: the
+state (`inflating`) holds the copy of the compressed data, the output so far and `BLOCKS_PREFIX` of the blocks read, and a
+step reads at most the number of blocks it is given and answers the state again or the answer of the synchronous form,
+with the same `INFLATES` (the proof is the one `blocks_loop` builds, `BLOCK_NEXT` for one block). The state is a
+`vt@ype`, so it rides a promise as it is (research: reports/quire-849-async-proof.md, "(b1)"): no change to promise.
+Decisions:
+
+* One state type, indexed by the form (`false` the 1 MiB form, `true` the arena form), so one step serves both and a
+  match on the answer of one form has no arm for the other's (the index rules it out).
+* The state is a `#pub datavtype`, not an abstract type: `assume` is refused in a package that is not unsafe, so its
+  fields are public types, and `EXT`, `BLOCK_STEP` and `BLOCKS_PREFIX` became public with it. Building a state by hand
+  needs the proofs a decode builds, so nothing is forged by it.
+* The state is linear: it is stepped or given to `inflating_free`, never dropped or used after either
+  (`tests/static/reject/inflate-step-state-*`).
+* A step is bounded in blocks, not in time: one deflate block can be large (a stored block is up to 65535 bytes).
+* Additive: the synchronous forms keep their types and now run the same start and answer code (`memory_state`,
+  `memory_answer`, `arena_state`, `arena_answer`) with `blocks_loop`.
+
+Proved: the answer's `INFLATES` (the lemma `block_next_from`, mutation-checked: 9 mutants rejected, 0 accepted).
+Tested: `tests/dynamic/stepped` (valgrind, no leaks) steps streams of several blocks made by zlib (`generate.py`: stored,
+fixed, dynamic, and all three in one stream) one block a call with the 1 MiB form and two a call with the arena form,
+compares each answer with the synchronous `inflate_cells_proved` of the same stream, and that one with zlib's output, and
+gives up a state of each form before its end. It is a package of its own because `tests/dynamic/inflate` under valgrind
+is near `run.sh`'s limit of 300 s. `tests/static/accept/inflate-step-promise` carries the state through a promise chain
+(a step in each link) and walks the `INFLATES` taken out of it; `reject/inflate-step-promise-no-inflates` walks a payload
+that has none.
 
 ## The speed of inflate_cells_proved in wasm (bats-lang/zip#64; keyword: inflate-speed)
 
