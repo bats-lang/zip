@@ -228,16 +228,3 @@ BATS_CHECK="bats check --repository REPO" python3 -B -I quire/tests/static/mutat
 
 `WORK` is a copy of the checkout that `bats check` has already passed (its
 `build/` kept); the checkout itself is not written.
-
-## plain-case: every match is case+ (bats-lang/zip#82)
-
-A plain `case` (or `case-`) is not checked for exhaustiveness, so a choice could lose a case unseen. `src/plain_case.bats` is
-the check, written in Bats and run by `bats test` (`test_every_match_is_case_plus`): it walks `src/` and `tests/` (entries in
-name order), drops comments (nested), `//` comments, strings and inline C blocks from each `.bats` file, and prints every line
-left with a plain `case` as `path:line: text`; any such line fails the test. It replaced a Python heredoc at the end of
-`tests/static/run.sh` and reports the same lines (compared on a tree with a plain `case` in code, `case-`, and the same words
-in a comment, a string, an inline C block and a `//` comment). `test_planted_plain_case_is_the_one_reported` runs it on
-`tests/static/plain-case-planted.txt` (not a `.bats` file, so the tree scan skips it): of five plantings only the one in code
-is reported. The whole scan, `#use file` included, is inside the `$UNITTEST.run(native)` block, which only `bats check` and `bats test` emit, so a dependent's wasm build neither compiles the module nor reaches file (a `#target native` line keeps nothing out of a wasm build: file's `fcntl.h` is not found; bats-lang/bridge#300). A directory is told from a file by `dir_read`
-(the locked file has no `file_info`), so a symbolic link to a directory is followed; a path longer than the 64 levels of the
-walk is reported, not entered.
